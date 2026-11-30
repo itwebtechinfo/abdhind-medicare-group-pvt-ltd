@@ -25,6 +25,8 @@ export interface InboxRow {
   preview_role: string | null;
   last_at: number | null;
   waiting_since: number | null;
+  /** The bot is still on but couldn't answer (a file, a question, "talk to reception"): staff's turn. */
+  needs_reply: boolean;
   assignee: Assignee | null;
   mode: "bot" | "human";
   status: "open" | "done";
@@ -278,13 +280,18 @@ export function groupOf(row: InboxRow, now: number): InboxGroup {
   if (row.checkup_status === "open") return "checkup";
   if ((row.snooze_until ?? 0) > now) return "snoozed";
   if (row.status === "done") return (row.done_at ?? 0) >= istDayStart(now) ? "done" : "bot";
-  if (row.mode === "human") return row.waiting_since ? "waiting" : "in_progress";
-  return "bot";
+  if (isWaiting(row)) return "waiting";
+  return row.mode === "human" ? "in_progress" : "bot";
+}
+
+/** Staff's turn: an unanswered message in a paused chat, or one the running bot flagged. */
+export function isWaiting(row: Pick<InboxRow, "waiting_since" | "mode" | "needs_reply">): boolean {
+  return Boolean(row.waiting_since) && (row.mode === "human" || row.needs_reply);
 }
 
 export function inScope(row: InboxRow, scope: InboxScope, meId: string | undefined): boolean {
   if (scope === "mine") return row.assignee?.user_id === meId;
-  if (scope === "team") return row.mode === "human";
+  if (scope === "team") return row.mode === "human" || isWaiting(row);
   return true;
 }
 

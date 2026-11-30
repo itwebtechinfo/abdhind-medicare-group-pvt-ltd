@@ -298,6 +298,9 @@ export function ConversationRow({
           ) : (
             "Unassigned"
           )}
+          {waiting && row.mode === "bot" && (
+            <span data-testid="bot-on" className="ml-1 rounded bg-emerald-50 px-1 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">Bot on</span>
+          )}
           {row.opted_out && <span className="ml-1 rounded bg-red-50 px-1 text-[10px] font-medium text-red-700 dark:bg-red-500/15 dark:text-red-300">STOP</span>}
         </p>
       </div>
