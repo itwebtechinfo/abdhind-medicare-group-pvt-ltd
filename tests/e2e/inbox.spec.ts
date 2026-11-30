@@ -48,7 +48,7 @@ test.beforeAll(async () => {
   fx = fixtures("reset");
   await mockReset(api);
   // 35 bot chats first, so the named cast below is newest in "Bot is handling".
-  for (let n = BULK_FROM; n <= BULK_TO; n++) await sayText(api, metaId(n), `ping ${n}`, `Bulk ${n}`);
+  for (let n = BULK_FROM; n <= BULK_TO; n++) await sayText(api, metaId(n), `Hi ${n}`, `Bulk ${n}`);
   // Shabina: asks, gets escalated by the bot, sends a voice note, then the latest text.
   await sayText(api, metaId(SHABINA), "Assalamu alaikum, mujhe kal ka appointment chahiye Dr. Ekhlaq ke saath", "Shabina");
   await tapButton(api, metaId(SHABINA), "Talk to staff", "Shabina");
@@ -114,8 +114,10 @@ test("chat: open, date divider, bubbles, voice note, bot escalation chip", async
   await expect(page.getByTestId("chat-name")).toHaveText("Shabina Begum");
   await expect(page.getByTestId("chat-panel")).toContainText("+91 99900 00002");
   await expect(page.getByTestId("date-divider").first()).toHaveText("Today");
-  await expect(page.getByTestId("mode-banner")).toHaveAttribute("data-mode", "human");
-  await expect(page.getByTestId("system-event").filter({ hasText: "Bot moved this chat to staff" })).toBeVisible();
+  // The bot never pauses itself: it stays on and the chat waits for staff.
+  await expect(page.getByTestId("mode-banner")).toHaveAttribute("data-mode", "bot");
+  await expect(page.getByTestId("mode-banner")).toHaveAttribute("data-waiting", "true");
+  await expect(page.getByTestId("system-event").filter({ hasText: "Waiting for reply" }).first()).toBeVisible();
   await expect(page.locator('[data-dir="inbound"]').filter({ hasText: "Assalamu alaikum" })).toBeVisible();
   // Bot bubbles carry the bot label.
   await expect(page.locator('[data-dir="outbound"]').filter({ hasText: "Bot" }).first()).toBeVisible();
@@ -148,17 +150,17 @@ test("media: image lightbox and PDF card", async ({ page }) => {
 });
 
 // ------------------------------------------------------- modes + replies
-test("Reply myself / Hand back to bot", async ({ page }) => {
+test("Pause bot / Resume bot (manual only)", async ({ page }) => {
   await loginAs(page, RECEPTION);
   await openInbox(page, MERAJ);
   const banner = page.getByTestId("mode-banner");
   await expect(banner).toHaveAttribute("data-mode", "bot");
   await expect(banner).toContainText("Bot is replying");
-  await banner.getByRole("button", { name: "Reply myself" }).click();
+  await banner.getByRole("button", { name: "Pause bot" }).click();
   await expect(banner).toHaveAttribute("data-mode", "human");
   await expect(banner).toContainText("You are chatting. Bot is paused for merajalam1567");
   await expect(page.getByTestId("system-event").filter({ hasText: "took over" })).toBeVisible();
-  await banner.getByRole("button", { name: "Hand back to bot" }).click();
+  await banner.getByRole("button", { name: "Resume bot" }).click();
   await expect(banner).toHaveAttribute("data-mode", "bot");
   await expect.poll(async () => (await mockSends(api, cid(MERAJ))).map((s) => JSON.stringify(s.body)).join(" "))
     .toContain("Staff se aapki baat ho gayi");
@@ -178,12 +180,13 @@ test("first reply auto-assigns, optimistic Sending… then ticks, Enter vs Shift
   await expect(bubble).toBeVisible();
   await expect(bubble.getByTestId("status-sent")).toBeVisible();
   await expect(page.getByTestId("assignee-button")).toContainText("QA Reception");
-  await expect(page.getByTestId("mode-banner")).toContainText("You are chatting");
+  // A staff reply ends the wait but never pauses the bot.
+  await expect(page.getByTestId("mode-banner")).toContainText("Bot is replying");
   await expect(page.getByTestId("system-event").filter({ hasText: "Assigned to QA Reception" })).toBeVisible();
   const sends = await mockSends(api, cid(LAIQ));
   expect(sends.at(-1)!.body).toMatchObject({ type: "text", text: { body: "Walaikum assalam.\nClinic 8 baje tak khula hai." } });
-  // It left "Waiting" (staff replied) and moved to "In progress".
-  await expect(page.locator('section[data-group="in_progress"]').locator(`[data-id="${cid(LAIQ)}"]`)).toBeVisible();
+  // It left "Waiting" (staff replied) and is back with the bot.
+  await expect(page.locator('section[data-group="bot"]').locator(`[data-id="${cid(LAIQ)}"]`)).toBeVisible();
 });
 
 test("assignee change from the header", async ({ page }) => {
@@ -395,7 +398,7 @@ test("patient panel: quick book + confirmation, send report, view patient", asyn
   await expect(panel.getByTestId("visit-counts")).toHaveText("1 completed, 0 missed");
   await panel.getByLabel("Doctor").selectOption({ label: "Dr. E2E Inbox" });
   await panel.getByRole("button", { name: "5:30" }).click();
-  await panel.getByRole("button", { name: "Book 5:30 PM & send confirmation" }).click();
+  await panel.getByRole("button", { name: "Book 05:30 PM & send confirmation" }).click();
   await expect(page.getByTestId("system-event").filter({ hasText: "Appointment booked" })).toBeVisible();
   await expect(panel).not.toContainText("None booked");
   await expect.poll(async () => JSON.stringify((await mockSends(api, cid(SHABINA))).at(-1)?.body)).toContain("Appointment Approved");
@@ -519,8 +522,8 @@ test("⋮ menu: tags, search in chat, export (rendered templates), block/unblock
   await more.click();
   await page.getByRole("menuitem", { name: /^Tags/ }).click();
   const tags = page.getByRole("dialog");
-  await tags.getByPlaceholder("e.g. VIP, Follow-up Needed").fill("vip");
-  await tags.getByPlaceholder("e.g. VIP, Follow-up Needed").press("Enter");
+  await tags.getByPlaceholder("e.g. VIP, Next Appointment Needed").fill("vip");
+  await tags.getByPlaceholder("e.g. VIP, Next Appointment Needed").press("Enter");
   await tags.getByRole("button", { name: "Save Tags" }).click();
   await more.click();
   await expect(page.getByRole("menuitem", { name: /Tags · vip/ })).toBeVisible();

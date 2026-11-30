@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlarmClock, ArrowLeft, Ban, Bot, Check, ChevronDown, Download, EllipsisVertical, Eye, History, Info, Loader2,
+  AlarmClock, ArrowLeft, Ban, Bot, Check, ChevronDown, Clock, Download, EllipsisVertical, Eye, History, Info, Loader2,
   MailOpen, Search, ShieldAlert, Tag, UserRound,
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -21,7 +21,7 @@ import { AuditLogDialog } from "@/src/features/whatsapp/AuditLogDialog";
 import { TagsDialog } from "@/src/features/whatsapp/TagsDialog";
 import { Composer, retryRef } from "./Composer";
 import {
-  clockTime, dayLabel, displayName, formatPhone, inboxService, istDayStart,
+  clockTime, dayLabel, displayName, formatPhone, inboxService, isWaiting, istDayStart,
   type InboxAction, type InboxHeader, type InboxMessage,
 } from "./inbox";
 import { InboxErrorState } from "./InboxErrorState";
@@ -271,21 +271,30 @@ function ModeBanner({
 }) {
   const firstName = (h.name || h.profile_name || "this patient").split(" ")[0];
   const human = h.mode === "human";
+  // The bot is still on but this patient is waiting for a person.
+  const botWaiting = !human && isWaiting(h);
   const mine = !h.assignee || h.assignee.user_id === meId;
   return (
     <div
       className={cn(
         "flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm",
         human ? "border-sky-100 bg-sky-50 text-sky-950 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-100"
+          : botWaiting ? "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100"
           : "border-emerald-100 bg-emerald-50 text-emerald-950 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-100"
       )}
       data-testid="mode-banner"
       data-mode={h.mode}
+      data-waiting={botWaiting || undefined}
     >
       {human ? (
         <p className="flex-1">
           <UserRound className="mr-1.5 inline h-4 w-4" />
           <strong>{mine ? "You are chatting." : `${h.assignee?.name} is chatting.`}</strong> Bot is paused for {firstName}.
+        </p>
+      ) : botWaiting ? (
+        <p className="flex-1">
+          <Clock className="mr-1.5 inline h-4 w-4" />
+          <strong>Waiting for your reply.</strong> The bot is still on - your reply ends the wait.
         </p>
       ) : (
         <p className="flex-1"><Bot className="mr-1.5 inline h-4 w-4" /><strong>Bot is replying</strong> to this patient.</p>
@@ -302,9 +311,9 @@ function ModeBanner({
           variant="outline"
           className="bg-white font-semibold dark:bg-transparent"
           disabled={busy === "hand_back" || busy === "take_over"}
-          onClick={() => act(human ? { type: "hand_back" } : { type: "take_over" }, human ? "Handed back to the bot" : "Bot paused - you're replying")}
+          onClick={() => act(human ? { type: "hand_back" } : { type: "take_over" }, human ? "Bot resumed" : "Bot paused")}
         >
-          {human ? "Hand back to bot" : "Reply myself"}
+          {human ? "Resume bot" : "Pause bot"}
         </Button>
       )}
     </div>
