@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileText, Link2, Loader2, Search, Sparkles, UserPlus, UserRound, X } from "lucide-react";
@@ -34,9 +34,18 @@ function ymd(ms: number): string {
 }
 
 export function PatientPanel({ onCollapse, mobile }: { onCollapse: () => void; mobile?: boolean }) {
-  const { state, putHeader, putContext, putMessage, syncNow, retryOpen } = useInbox();
+  const { state, putHeader, putContext, putMessage, syncNow, retryOpen, ensureContext } = useInbox();
   const open = state.open;
-  if (state.openError || !open) {
+  const panel = state.panel;
+  const panelReady = panel.id === state.openId && panel.fresh;
+
+  // The panel loads on its own (alongside the messages), only while it's shown.
+  useEffect(() => {
+    if (state.openId && !panelReady && !panel.error) ensureContext();
+  }, [state.openId, panelReady, panel.error, ensureContext]);
+
+  const ctx = open && panel.id === open.conversation.id ? panel.data : null;
+  if (state.openError || !open || !ctx) {
     return (
       <aside className="flex h-full min-h-0 flex-col bg-card" aria-label="Patient details" data-testid="patient-panel">
         <div className="flex justify-end border-b border-[#E3E9E5] p-4 dark:border-border">
@@ -46,6 +55,8 @@ export function PatientPanel({ onCollapse, mobile }: { onCollapse: () => void; m
         </div>
         {state.openError ? (
           <InboxErrorState title="Couldn't load patient details" detail={state.openError} onRetry={retryOpen} testId="panel-error" />
+        ) : panel.error && panel.id === state.openId ? (
+          <InboxErrorState title="Couldn't load patient details" detail={panel.error} onRetry={ensureContext} testId="panel-error" />
         ) : (
           <div className="space-y-3 p-4"><Skeleton className="h-24 w-full" /><Skeleton className="h-32 w-full" /></div>
         )}
@@ -53,7 +64,6 @@ export function PatientPanel({ onCollapse, mobile }: { onCollapse: () => void; m
     );
   }
   const h = open.conversation;
-  const ctx = open.context;
 
   const run = async (action: InboxAction) => {
     const res = await inboxService.action(h.id, action);
@@ -141,7 +151,7 @@ function KnownPatient({ h, ctx, run }: { h: InboxHeader; ctx: PatientContext; ru
           <FileText className="mr-1.5 h-4 w-4" />Send report
         </Button>
         <Button variant="outline" className="font-semibold" asChild>
-          <Link href={`/patients?open=${encodeURIComponent(p.uhid)}`}>View patient</Link>
+          <Link href={`/patients?open=${encodeURIComponent(p.uhid)}`} prefetch={false}>View patient</Link>
         </Button>
       </div>
 

@@ -162,7 +162,8 @@ export interface OpenConversation {
   messages: InboxMessage[];
   has_more: boolean;
   before: number | null;
-  context: PatientContext;
+  /** null when opened with context=false - the panel loads it from /context. */
+  context: PatientContext | null;
   presence: { id: string; name: string }[];
   ai: { summary: string | null; suggested_reply: string | null } | null;
 }
@@ -211,7 +212,14 @@ export const inboxService = {
   list: (params: { scope: InboxScope; group?: InboxGroup; q?: string; cursor?: string; include_users?: boolean }) =>
     http.get<InboxListData>(API_ENDPOINTS.inbox.conversations, { params }),
 
-  open: (id: string) => http.get<OpenConversation>(API_ENDPOINTS.inbox.conversation(id)),
+  /** `context: false` = messages + header only (fast); the patient panel calls `context()`.
+   *  A backend without that option just ignores it and sends everything. */
+  open: (id: string, opts?: { context?: boolean }) =>
+    http.get<OpenConversation>(API_ENDPOINTS.inbox.conversation(id), {
+      params: opts?.context === false ? { context: false } : undefined,
+    }),
+
+  context: (id: string) => http.get<{ context: PatientContext }>(API_ENDPOINTS.inbox.context(id)),
 
   older: (id: string, before: number) =>
     http.get<{ messages: InboxMessage[]; has_more: boolean; before: number | null }>(API_ENDPOINTS.inbox.messages(id), {
@@ -256,7 +264,6 @@ export const inboxService = {
 // ---------- Groups (mirrors common/inbox_state.py) ----------
 
 export const GROUP_ORDER: InboxGroup[] = ["waiting", "checkup", "in_progress", "bot", "snoozed", "done"];
-export const COLLAPSED_GROUPS: InboxGroup[] = ["snoozed", "done"];
 
 export const GROUP_LABEL: Record<InboxGroup, string> = {
   waiting: "Waiting for reply",

@@ -33,10 +33,22 @@ let api: APIRequestContext;
 
 test.describe.configure({ mode: "serial" });
 
+/** Groups start collapsed; most tests want the everyday ones open (set once per browser). */
+const EVERYDAY_GROUPS = ["waiting", "checkup", "in_progress", "bot"];
+
 async function openInbox(page: Page, chat?: number) {
+  await page.addInitScript((groups) => {
+    if (localStorage.getItem("inbox.openGroups") === null) localStorage.setItem("inbox.openGroups", JSON.stringify(groups));
+  }, EVERYDAY_GROUPS);
   await page.goto(chat ? `/whatsapp?c=${enc(cid(chat))}` : "/whatsapp");
   await expect(page.getByRole("heading", { name: "Conversations" })).toBeVisible();
   if (chat) await expect(page.getByTestId("chat-name")).toBeVisible();
+}
+
+/** Patient details open only from the (i) button. */
+async function showPanel(page: Page) {
+  await page.getByRole("button", { name: "Patient details" }).click();
+  await expect(page.getByTestId("patient-panel")).toBeVisible();
 }
 
 function row(page: Page, n: number) {
@@ -392,6 +404,7 @@ test("presence: two staff on the same chat see each other", async ({ browser }) 
 test("patient panel: quick book + confirmation, send report, view patient", async ({ page }) => {
   await loginAs(page, RECEPTION);
   await openInbox(page, SHABINA);
+  await showPanel(page);
   const panel = page.getByTestId("patient-panel");
   await expect(panel).toContainText("Shabina Begum");
   await expect(panel).toContainText("42 · Female · E2E-0002");
@@ -418,6 +431,7 @@ test("unknown number: Create patient (pre-filled) and Link to existing patient",
   await sayText(api, metaId(LINKER), "Mera beta ka appointment", "Linker Phone");
   await loginAs(page, RECEPTION);
   await openInbox(page, MERAJ);
+  await showPanel(page);
   const panel = page.getByTestId("patient-panel");
   await expect(panel.getByTestId("unknown-number")).toContainText("merajalam1567");
   await panel.getByRole("button", { name: "Create patient" }).click();
@@ -431,6 +445,7 @@ test("unknown number: Create patient (pre-filled) and Link to existing patient",
   await expect(panel).toContainText("Meraj Alam");
 
   await openInbox(page, LINKER);
+  await showPanel(page);
   await page.getByTestId("patient-panel").getByRole("button", { name: "Link to existing patient" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Search patients").fill("Shabina");
@@ -471,14 +486,92 @@ test("duplicate-merge script: dry run lists the wrong-format twin and writes not
 });
 
 // ---------------------------------------------------------- error states
+test("groups: collapsed by default, arrow + count, remembered; fast open + separate panel + instant re-open", async ({ page }) => {
+  // Three fresh chats the bot can't answer -> all in "Waiting for reply".
+  const [A, B, C] = [45, 46, 47];
+  await sayText(api, metaId(A), "Daant me bahut dard hai, kya karun?", "Grp Alpha");
+  await sayText(api, metaId(B), "Bill ki copy chahiye thi", "Grp Beta");
+  await sayText(api, metaId(C), "Parking kahan milegi?", "Grp Gamma");
+
+  await loginAs(page, RECEPTION);
+  await page.goto("/whatsapp"); // no saved choice -> every group collapsed
+  await expect(page.getByRole("heading", { name: "Conversations" })).toBeVisible();
+  const waiting = page.locator('section[data-group="waiting"]');
+  const header = waiting.getByRole("button", { name: /Waiting for reply/ });
+  await expect(header).toHaveAttribute("aria-expanded", "false");
+  await expect(header).toContainText(/Waiting for reply · \d+/);
+  for (const g of ["bot", "snoozed", "done"]) {
+    await expect(page.locator(`section[data-group="${g}"]`).getByRole("button").first()).toHaveAttribute("aria-expanded", "false");
+  }
+  await expect(page.getByTestId("conversation-row")).toHaveCount(0);
+
+  // Expand Waiting -> rows + sort hint; the choice survives a reload.
+  await header.click();
+  await expect(header).toHaveAttribute("aria-expanded", "true");
+  await expect(row(page, A)).toBeVisible();
+  await expect(waiting).toContainText("oldest first");
+  await page.reload();
+  await expect(waiting.getByRole("button", { name: /Waiting for reply/ })).toHaveAttribute("aria-expanded", "true");
+  await expect(row(page, A)).toBeVisible();
+  await expect(page.locator('section[data-group="bot"]').getByTestId("conversation-row")).toHaveCount(0);
+
+  // A group that isn't preloaded (Done today) loads when expanded; collapse hides it again.
+  const done = page.locator('section[data-group="done"]');
+  const doneHeader = done.getByRole("button", { name: /Done today/ });
+  await doneHeader.click();
+  await expect(doneHeader).toHaveAttribute("aria-expanded", "true");
+  await expect(done.getByText("Loading…")).toHaveCount(0);
+  await doneHeader.click();
+  await expect(doneHeader).toHaveAttribute("aria-expanded", "false");
+
+  // Opening a chat: messages without the panel (context=false), the panel from /context.
+  const urls: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/v1/inbox/conversations/")) urls.push(r.url());
+  });
+  await row(page, A).click();
+  await expect(page.getByTestId("chat-name")).toHaveText("Grp Alpha");
+  expect(urls.some((u) => u.includes(enc(cid(A))) && u.endsWith("?context=false"))).toBe(true);
+  // Patient details are closed by default -> no panel request until (i) is pressed.
+  await expect(page.getByTestId("patient-panel")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(urls.some((u) => u.endsWith("/context"))).toBe(false);
+  await showPanel(page);
+  await expect(page.getByTestId("patient-panel")).toContainText("Not linked to a patient record");
+  expect(urls.some((u) => u.includes(enc(cid(A))) && u.endsWith("/context"))).toBe(true);
+
+  // Back to a chat seen a moment ago: shown at once from memory, refreshed behind.
+  await row(page, B).click();
+  await expect(page.getByTestId("chat-name")).toHaveText("Grp Beta");
+  const slowOpen = /\/inbox\/conversations\/[^/?]+\?context=false/;
+  let slowed = 0;
+  await page.route(slowOpen, async (r) => {
+    slowed += 1;
+    await new Promise((res) => setTimeout(res, 1500));
+    await r.continue().catch(() => {});
+  });
+  await row(page, A).click();
+  await expect(page.getByTestId("chat-name")).toHaveText("Grp Alpha", { timeout: 700 });
+  await expect(page.getByTestId("chat-loading")).toHaveCount(0);
+  await expect.poll(() => slowed).toBeGreaterThan(0);
+
+  // A chat not in memory: name + number show while its messages load.
+  await row(page, C).click();
+  await expect(page.getByTestId("chat-loading")).toContainText("Grp Gamma");
+  await expect(page.getByTestId("chat-loading")).toContainText("+91 99900 00047");
+  await expect(page.getByTestId("chat-name")).toHaveText("Grp Gamma");
+  await page.unroute(slowOpen);
+});
+
 test("errors: list, chat and patient panel show 'Couldn't load' + Retry instead of an endless skeleton", async ({ page }) => {
   await loginAs(page, RECEPTION);
   const listUrl = /\/api\/v1\/inbox\/conversations\?/;
-  const chatUrl = new RegExp(`/api/v1/inbox/conversations/${enc(cid(SHABINA)).replace("+", "\\+")}$`);
+  const chatUrl = new RegExp(`/api/v1/inbox/conversations/${enc(cid(SHABINA)).replace("+", "\\+")}(\\?.*)?$`);
   const slotsUrl = /\/api\/v1\/doctors\/[^/]+\/slots/;
 
   // List: server error, then Retry recovers.
   await page.route(listUrl, (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"status":500,"msg":"boom"}' }));
+  await page.addInitScript((groups) => localStorage.setItem("inbox.openGroups", JSON.stringify(groups)), EVERYDAY_GROUPS);
   await page.goto("/whatsapp");
   const listError = page.getByTestId("list-error");
   await expect(listError).toContainText("Couldn't load conversations");
@@ -496,10 +589,17 @@ test("errors: list, chat and patient panel show 'Couldn't load' + Retry instead 
   await page.route(chatUrl, (r) => r.fulfill({ status: 404, contentType: "application/json", body: '{"status":404,"msg":"Not Found"}' }));
   await row(page, SHABINA).click();
   await expect(page.getByTestId("chat-error")).toContainText("Couldn't load this chat");
-  await expect(page.getByTestId("panel-error")).toContainText("Couldn't load patient details");
   await page.unroute(chatUrl);
   await page.getByTestId("chat-error").getByRole("button", { name: "Retry" }).click();
   await expect(page.getByTestId("chat-name")).toHaveText("Shabina Begum");
+
+  // Patient details (their own request): server error, then Retry.
+  const contextUrl = /\/api\/v1\/inbox\/conversations\/[^/]+\/context$/;
+  await page.route(contextUrl, (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"status":500,"msg":"boom"}' }));
+  await showPanel(page);
+  await expect(page.getByTestId("panel-error")).toContainText("Couldn't load patient details");
+  await page.unroute(contextUrl);
+  await page.getByTestId("panel-error").getByRole("button", { name: "Retry" }).click();
   await expect(page.getByTestId("patient-panel")).toContainText("E2E-0002");
 
   // Patient panel's own lookups (Quick book slots): error + Retry.

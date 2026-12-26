@@ -55,9 +55,30 @@ export function ChatPanel({ onBack, onShowPanel, panelOpen }: { onBack: () => vo
     );
   }
   if (state.openLoading || !open) {
+    // The list already knows who this is - show it right away, messages follow.
+    const row = state.openId ? state.rows[state.openId] : undefined;
+    const known = row && (row.name || row.profile_name);
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center gap-3 border-b p-4"><Skeleton className="h-10 w-10 rounded-full" /><Skeleton className="h-5 w-48" /></div>
+      <div className="flex h-full flex-col" data-testid="chat-loading" aria-busy="true">
+        {row ? (
+          <div className="flex items-center gap-2 border-b border-[#E3E9E5] px-3 py-2.5 dark:border-border sm:gap-3 sm:px-4">
+            <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" onClick={onBack} aria-label="Back to conversations">
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
+            <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold", known ? avatarColor(row.id) : "bg-muted text-muted-foreground")}>
+              {known ? initials(row.name || row.profile_name || "") : <UserRound className="h-5 w-5" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-[#17261F] dark:text-foreground">{displayName(row)}</p>
+              <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+                <span className="h-2 w-2 rounded-full bg-[#25D366]" />WhatsApp · {formatPhone(row.id)}
+              </p>
+            </div>
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 border-b p-4"><Skeleton className="h-10 w-10 rounded-full" /><Skeleton className="h-5 w-48" /></div>
+        )}
         <div className="flex-1 space-y-3 bg-[#EFEAE2] p-6 dark:bg-background">
           {[0, 1, 2].map((i) => <Skeleton key={i} className={cn("h-12 w-2/3", i % 2 && "ml-auto")} />)}
         </div>
@@ -109,7 +130,7 @@ function OpenChat({ onBack, onShowPanel, panelOpen }: { onBack: () => void; onSh
       )}
       <CheckupStrip phone={h.id} status={h.checkup_status} requestedAt={h.checkup_requested_at} onChanged={syncNow} />
       <MessageList />
-      <Composer header={h} context={open.context} ai={open.ai} canReply={canReply} />
+      <Composer header={h} context={state.panel.id === h.id ? state.panel.data : null} ai={open.ai} canReply={canReply} />
     </div>
   );
 }

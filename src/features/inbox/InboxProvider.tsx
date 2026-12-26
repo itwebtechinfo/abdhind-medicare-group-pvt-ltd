@@ -28,6 +28,19 @@ interface OpenState extends Omit<OpenConversation, "now"> {
   loadingOlder: boolean;
 }
 
+/** The patient panel for the open chat - loaded on its own, after the messages. */
+export interface PanelState {
+  id: string | null;
+  data: PatientContext | null;
+  /** false = never loaded for this opening (data may be a cached copy). */
+  fresh: boolean;
+  error: string | null;
+}
+
+/** Re-opening a chat seen in the last few minutes shows it at once while it refreshes. */
+const OPEN_CACHE_MS = 5 * 60_000;
+const OPEN_CACHE_MAX = 20;
+
 interface State {
   scope: InboxScope;
   q: string;
@@ -49,6 +62,7 @@ interface State {
   openError: string | null;
   /** Bumped by "Retry" to re-run the open-chat request. */
   openAttempt: number;
+  panel: PanelState;
   now: number;
 }
 
@@ -61,13 +75,15 @@ type Action =
   | { type: "openRetry" }
   | { type: "list"; data: InboxListData; group?: InboxGroup; append?: boolean }
   | { type: "sync"; changed: InboxRow[]; messages: InboxMessage[]; conversation?: InboxHeader; presence?: { id: string; name: string }[]; counts: InboxCounts; now: number }
-  | { type: "openStart"; id: string | null }
+  | { type: "openStart"; id: string | null; cached?: OpenState | null; cachedContext?: PatientContext | null }
   | { type: "openLoaded"; data: OpenConversation }
   | { type: "olderLoading" }
   | { type: "olderLoaded"; messages: InboxMessage[]; has_more: boolean; before: number | null }
   | { type: "message"; message: InboxMessage }
   | { type: "header"; header: InboxHeader }
   | { type: "context"; context: PatientContext }
+  | { type: "contextLoaded"; id: string; context: PatientContext }
+  | { type: "contextError"; id: string; msg: string }
   | { type: "row"; row: InboxRow }
   | { type: "tick"; now: number };
 
@@ -148,23 +164,37 @@ function reducer(state: State, action: Action): State {
       }
       return { ...state, rows, open, counts: action.counts, cursor: action.now, now: action.now };
     }
-    case "openStart":
+    case "openStart": {
+      const same = action.id === state.openId;
+      const open = same ? state.open : (action.cached ?? null);
+      const panel: PanelState = same
+        ? state.panel
+        : { id: action.id, data: action.cachedContext ?? null, fresh: false, error: null };
+      const rows = action.id && open && state.rows[action.id] ? { ...state.rows, [action.id]: { ...state.rows[action.id], unread: 0 } } : state.rows;
       return {
         ...state,
+        rows,
         openId: action.id,
-        open: action.id === state.openId ? state.open : null,
-        openLoading: Boolean(action.id),
+        open,
+        openLoading: Boolean(action.id) && !open,
         openError: null,
+        panel,
       };
+    }
     case "openLoaded": {
       if (action.data.conversation.id !== state.openId) return state;
       const { now: _now, ...rest } = action.data; // eslint-disable-line @typescript-eslint/no-unused-vars
       const row = { ...headerToRow(action.data.conversation), unread: 0 };
+      // A backend that still sends the panel with the chat saves the second call.
+      const panel: PanelState = rest.context
+        ? { id: row.id, data: rest.context, fresh: true, error: null }
+        : state.panel;
       return {
         ...state,
         open: { ...rest, loadingOlder: false },
         openLoading: false,
         openError: null,
+        panel,
         rows: { ...state.rows, [row.id]: row },
       };
     }
@@ -194,7 +224,13 @@ function reducer(state: State, action: Action): State {
       };
     }
     case "context":
-      return state.open ? { ...state, open: { ...state.open, context: action.context } } : state;
+      // From an action on the open chat (link patient, book, send report...).
+      return state.openId ? { ...state, panel: { id: state.openId, data: action.context, fresh: true, error: null } } : state;
+    case "contextLoaded":
+      return state.panel.id === action.id ? { ...state, panel: { id: action.id, data: action.context, fresh: true, error: null } } : state;
+    case "contextError":
+      // Ignored once real data is there (e.g. it already came with the chat).
+      return state.panel.id === action.id && !state.panel.fresh ? { ...state, panel: { ...state.panel, error: action.msg } } : state;
     case "row":
       return { ...state, rows: { ...state.rows, [action.row.id]: action.row } };
     case "tick":
@@ -218,6 +254,8 @@ interface InboxContextValue {
   loadGroup: (group: InboxGroup, more?: boolean) => Promise<void>;
   loadMoreResults: () => Promise<void>;
   openChat: (id: string | null) => void;
+  /** Load the patient panel for the open chat if it isn't loaded yet. */
+  ensureContext: () => void;
   loadOlder: () => Promise<void>;
   putMessage: (m: InboxMessage) => void;
   putHeader: (h: InboxHeader) => void;
@@ -256,6 +294,7 @@ export function InboxProvider({ children, initialOpenId }: { children: React.Rea
     openLoading: Boolean(initialOpenId),
     openError: null,
     openAttempt: 0,
+    panel: { id: initialOpenId ?? null, data: null, fresh: false, error: null },
     now: Date.now(),
   });
 
@@ -293,8 +332,26 @@ export function InboxProvider({ children, initialOpenId }: { children: React.Rea
   }, []);
 
   // ---------- open chat ----------
+  // Chats opened in the last few minutes (and their panels), so going back
+  // to one shows it instantly; it is still refreshed from the server.
+  const openCacheRef = useRef(new Map<string, { open: OpenState; context: PatientContext | null; at: number }>());
+
+  const { open: openNow, panel: panelNow } = state;
+  useEffect(() => {
+    const open = openNow;
+    const panel = panelNow;
+    if (!open) return;
+    const id = open.conversation.id;
+    const cache = openCacheRef.current;
+    cache.delete(id);
+    cache.set(id, { open: { ...open, loadingOlder: false }, context: panel.id === id ? panel.data : null, at: Date.now() });
+    while (cache.size > OPEN_CACHE_MAX) cache.delete(cache.keys().next().value as string);
+  }, [openNow, panelNow]);
+
   const openChat = useCallback((id: string | null) => {
-    dispatch({ type: "openStart", id });
+    const hit = id ? openCacheRef.current.get(id) : undefined;
+    const fresh = hit && Date.now() - hit.at < OPEN_CACHE_MS ? hit : undefined;
+    dispatch({ type: "openStart", id, cached: fresh?.open ?? null, cachedContext: fresh?.context ?? null });
   }, []);
 
   useEffect(() => {
@@ -302,13 +359,27 @@ export function InboxProvider({ children, initialOpenId }: { children: React.Rea
     if (!id) return;
     let cancelled = false;
     inboxService
-      .open(id)
+      .open(id, { context: false })
       .then((res) => !cancelled && dispatch({ type: "openLoaded", data: res.data }))
       .catch((err) => !cancelled && dispatch({ type: "openError", msg: errorMessage(err) }));
     return () => {
       cancelled = true;
     };
   }, [state.openId, state.openAttempt]);
+
+  const contextInFlight = useRef<string | null>(null);
+  const ensureContext = useCallback(() => {
+    const { openId, panel } = stateRef.current;
+    if (!openId || (panel.id === openId && panel.fresh) || contextInFlight.current === openId) return;
+    contextInFlight.current = openId;
+    inboxService
+      .context(openId)
+      .then((res) => dispatch({ type: "contextLoaded", id: openId, context: res.data.context }))
+      .catch((err) => dispatch({ type: "contextError", id: openId, msg: errorMessage(err) }))
+      .finally(() => {
+        if (contextInFlight.current === openId) contextInFlight.current = null;
+      });
+  }, []);
 
   const loadOlder = useCallback(async () => {
     const { openId, open } = stateRef.current;
@@ -391,6 +462,7 @@ export function InboxProvider({ children, initialOpenId }: { children: React.Rea
       loadGroup,
       loadMoreResults,
       openChat,
+      ensureContext,
       loadOlder,
       putMessage: (message) => dispatch({ type: "message", message }),
       putHeader: (header) => dispatch({ type: "header", header }),
@@ -400,7 +472,7 @@ export function InboxProvider({ children, initialOpenId }: { children: React.Rea
       reload: () => fetchList(stateRef.current.scope, stateRef.current.q, !stateRef.current.me),
       retryOpen: () => dispatch({ type: "openRetry" }),
     }),
-    [state, loadGroup, loadMoreResults, openChat, loadOlder, runSync, fetchList]
+    [state, loadGroup, loadMoreResults, openChat, ensureContext, loadOlder, runSync, fetchList]
   );
 
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;
