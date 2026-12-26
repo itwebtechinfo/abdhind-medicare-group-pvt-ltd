@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, CheckCheck, ChevronRight, Hourglass, Loader2, Search, Stethoscope, Timer, User, UserRound, AlarmClock, MessageCircle } from "lucide-react";
 import { Input } from "@/src/components/ui/input";
 import { Skeleton } from "@/src/components/ui/skeleton";
@@ -8,7 +8,6 @@ import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
 import { avatarColor, initials } from "@/src/features/appointments/AppointmentRow";
 import { cn } from "@/src/lib/utils";
 import {
-  COLLAPSED_GROUPS,
   GROUP_LABEL,
   GROUP_ORDER,
   displayName,
@@ -41,17 +40,58 @@ const GROUP_ICON: Record<InboxGroup, React.ComponentType<{ className?: string }>
   done: CheckCheck,
 };
 
+/** Which groups are expanded - every group starts collapsed; the choice is remembered per browser. */
+const OPEN_GROUPS_KEY = "inbox.openGroups";
+const NO_GROUPS: InboxGroup[] = [];
+const openGroupListeners = new Set<() => void>();
+let openGroupsMemo: { raw: string | null; groups: InboxGroup[] } = { raw: null, groups: NO_GROUPS };
+
+const openGroupsPref = {
+  get(): InboxGroup[] {
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(OPEN_GROUPS_KEY);
+    } catch {
+      return NO_GROUPS;
+    }
+    if (raw === openGroupsMemo.raw) return openGroupsMemo.groups; // same array -> no re-render loop
+    let groups: InboxGroup[] = NO_GROUPS;
+    try {
+      const parsed = JSON.parse(raw ?? "[]");
+      if (Array.isArray(parsed)) groups = parsed.filter((g): g is InboxGroup => GROUP_ORDER.includes(g));
+    } catch {
+      /* bad value - start collapsed */
+    }
+    openGroupsMemo = { raw, groups };
+    return groups;
+  },
+  set(groups: InboxGroup[]) {
+    try {
+      window.localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(groups));
+    } catch {
+      /* private mode - just not remembered */
+    }
+    openGroupListeners.forEach((l) => l());
+  },
+  subscribe(listener: () => void) {
+    openGroupListeners.add(listener);
+    return () => openGroupListeners.delete(listener);
+  },
+};
+
 export function ConversationList() {
   const { state, setScope, setQuery, loadGroup, loadMoreResults, openChat, reload } = useInbox();
   const [search, setSearch] = useState(state.q);
   const debounced = useDebouncedValue(search.trim(), 300);
-  const [expanded, setExpanded] = useState<InboxGroup[]>([]);
+  const expanded = useSyncExternalStore(openGroupsPref.subscribe, openGroupsPref.get, () => NO_GROUPS);
 
   useEffect(() => {
     if (debounced !== state.q) setQuery(debounced);
   }, [debounced, state.q, setQuery]);
 
   const meId = state.me?.id;
+  const counts = state.counts;
+  const searching = Boolean(state.q);
   const grouped = useMemo(() => {
     const buckets = Object.fromEntries(GROUP_ORDER.map((g) => [g, [] as InboxRow[]])) as Record<InboxGroup, InboxRow[]>;
     for (const row of Object.values(state.rows)) {
@@ -63,15 +103,28 @@ export function ConversationList() {
   }, [state.rows, state.scope, state.now, meId]);
 
   const toggleGroup = (g: InboxGroup) => {
-    const opening = !expanded.includes(g);
-    setExpanded((cur) => (opening ? [...cur, g] : cur.filter((x) => x !== g)));
-    if (opening && !state.loadedGroups.includes(g)) {
-      loadGroup(g).catch((err) => toast.error(`Couldn't load ${GROUP_LABEL[g].toLowerCase()}`, errorMessage(err)));
-    }
+    openGroupsPref.set(expanded.includes(g) ? expanded.filter((x) => x !== g) : [...expanded, g]);
   };
 
-  const counts = state.counts;
-  const searching = Boolean(state.q);
+  // An expanded group whose rows aren't loaded yet (Snoozed / Done, or any
+  // group after a scope change) loads its first page once.
+  const loadingGroups = useRef(new Set<InboxGroup>());
+  const [failedGroups, setFailedGroups] = useState<InboxGroup[]>([]);
+  const listReady = Boolean(state.counts) && !state.listLoading;
+  useEffect(() => {
+    if (!listReady || searching) return;
+    for (const g of expanded) {
+      if (state.loadedGroups.includes(g) || loadingGroups.current.has(g) || failedGroups.includes(g)) continue;
+      loadingGroups.current.add(g);
+      loadGroup(g)
+        .catch((err) => {
+          setFailedGroups((cur) => [...cur, g]);
+          toast.error(`Couldn't load ${GROUP_LABEL[g].toLowerCase()}`, errorMessage(err));
+        })
+        .finally(() => loadingGroups.current.delete(g));
+    }
+  }, [expanded, state.loadedGroups, listReady, searching, loadGroup, failedGroups]);
+
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -126,26 +179,29 @@ export function ConversationList() {
           <SearchResults onOpen={openChat} onMore={loadMoreResults} />
         ) : (
           GROUP_ORDER.map((g) => {
-            const collapsible = COLLAPSED_GROUPS.includes(g);
-            const open = !collapsible || expanded.includes(g);
+            const open = expanded.includes(g);
             const rows = grouped[g];
             const count = counts?.groups[g] ?? rows.length;
             if ((g === "in_progress" || g === "checkup") && !count && !rows.length) return null;
             return (
               <section key={g} aria-label={GROUP_LABEL[g]} data-group={g}>
-                <GroupHeader
-                  group={g}
-                  count={count}
-                  collapsible={collapsible}
-                  open={open}
-                  onToggle={() => toggleGroup(g)}
-                />
+                <GroupHeader group={g} count={count} open={open} onToggle={() => toggleGroup(g)} />
                 {open && (
                   <>
                     {rows.map((row) => (
                       <ConversationRow key={row.id} row={row} now={state.now} selected={row.id === state.openId} onOpen={openChat} />
                     ))}
-                    {!rows.length && (
+                    {!rows.length && !state.loadedGroups.includes(g) && !!count && (
+                      failedGroups.includes(g) ? (
+                        <p className="flex items-center gap-2 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+                          Couldn&apos;t load.
+                          <button type="button" className="font-semibold underline" onClick={() => setFailedGroups((cur) => cur.filter((x) => x !== g))}>Retry</button>
+                        </p>
+                      ) : (
+                        <p className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>
+                      )
+                    )}
+                    {!rows.length && (state.loadedGroups.includes(g) || !count) && (
                       <p className="px-4 py-3 text-sm text-muted-foreground">
                         {g === "waiting" ? "Nobody is waiting. 🎉" : "Nothing here."}
                       </p>
@@ -167,45 +223,36 @@ export function ConversationList() {
 function GroupHeader({
   group,
   count,
-  collapsible,
   open,
   onToggle,
 }: {
   group: InboxGroup;
   count: number;
-  collapsible: boolean;
   open: boolean;
   onToggle: () => void;
 }) {
   const Icon = GROUP_ICON[group];
   const tone =
     group === "waiting"
-      ? "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+      ? "bg-amber-50 text-amber-800 hover:bg-amber-100/70 dark:bg-amber-500/10 dark:text-amber-300"
       : group === "checkup"
-        ? "bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300"
-        : "bg-muted/40 text-muted-foreground";
-  const content = (
-    <>
-      <span className="flex items-center gap-2 font-semibold uppercase tracking-wide">
-        <Icon className="h-3.5 w-3.5" />
-        {GROUP_LABEL[group]} · {count}
+        ? "bg-sky-50 text-sky-800 hover:bg-sky-100/70 dark:bg-sky-500/10 dark:text-sky-300"
+        : "bg-muted/40 text-muted-foreground hover:bg-muted/70";
+  const order = group === "waiting" || group === "checkup" ? "oldest first" : group === "bot" || group === "in_progress" ? "latest" : "";
+  return (
+    <button
+      type="button"
+      className={cn("flex w-full items-center justify-between gap-2 border-b border-[#E3E9E5] px-4 py-2.5 text-xs transition-colors dark:border-border", tone)}
+      onClick={onToggle}
+      aria-expanded={open}
+    >
+      <span className="flex min-w-0 items-center gap-2 font-semibold uppercase tracking-wide">
+        <ChevronRight className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
+        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{GROUP_LABEL[group]} · {count}</span>
       </span>
-      {collapsible ? (
-        <ChevronRight className={cn("h-4 w-4 transition-transform", open && "rotate-90")} />
-      ) : (
-        <span className="text-xs font-normal normal-case">
-          {group === "waiting" || group === "checkup" ? "oldest first" : group === "bot" || group === "in_progress" ? "latest" : ""}
-        </span>
-      )}
-    </>
-  );
-  const cls = cn("flex w-full items-center justify-between border-b border-[#E3E9E5] px-4 py-2.5 text-xs dark:border-border", tone);
-  return collapsible ? (
-    <button type="button" className={cls} onClick={onToggle} aria-expanded={open}>
-      {content}
+      {open && order && <span className="shrink-0 text-xs font-normal normal-case">{order}</span>}
     </button>
-  ) : (
-    <div className={cls}>{content}</div>
   );
 }
 

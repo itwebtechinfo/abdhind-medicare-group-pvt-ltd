@@ -151,8 +151,10 @@ export const API_ENDPOINTS = {
   inbox: {
     /** GET: list page(s) + all scope/group counts (query: scope, group, q, cursor, include_users). */
     conversations: "/api/v1/inbox/conversations",
-    /** GET: open a chat - header + latest messages + patient panel context (marks it read). */
+    /** GET: open a chat - header + latest messages (+ patient panel unless ?context=false); marks it read. */
     conversation: (id: string) => `/api/v1/inbox/conversations/${encodeURIComponent(id)}`,
+    /** GET: the patient panel only (open the chat with ?context=false, then this). */
+    context: (id: string) => `/api/v1/inbox/conversations/${encodeURIComponent(id)}/context`,
     /** GET ?before=: older history. POST (multipart): send text/template/media with client_id. */
     messages: (id: string) => `/api/v1/inbox/conversations/${encodeURIComponent(id)}/messages`,
     /** POST { text, mentions, client_id }: internal note - never sent to WhatsApp. */

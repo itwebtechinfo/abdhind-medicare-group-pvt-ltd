@@ -9,32 +9,6 @@ import { ConversationList } from "@/src/features/inbox/ConversationList";
 import { InboxProvider, useInbox } from "@/src/features/inbox/InboxProvider";
 import { PatientPanel } from "@/src/features/inbox/PatientPanel";
 
-const PANEL_KEY = "inbox.patientPanel";
-const panelListeners = new Set<() => void>();
-
-/** The patient panel's open/closed choice, remembered per browser. */
-const panelPref = {
-  get(): boolean {
-    try {
-      return window.localStorage.getItem(PANEL_KEY) !== "closed";
-    } catch {
-      return true;
-    }
-  },
-  set(open: boolean) {
-    try {
-      window.localStorage.setItem(PANEL_KEY, open ? "open" : "closed");
-    } catch {
-      /* private mode - just not remembered */
-    }
-    panelListeners.forEach((l) => l());
-  },
-  subscribe(listener: () => void) {
-    panelListeners.add(listener);
-    return () => panelListeners.delete(listener);
-  },
-};
-
 const WIDE = "(min-width: 1280px)";
 /** Mount the side panel only where it's shown - a hidden copy would still fetch. */
 function useWide(): boolean {
@@ -64,7 +38,9 @@ function InboxLayout() {
   const { state, openChat } = useInbox();
   const router = useRouter();
   const params = useSearchParams();
-  const panelOpen = useSyncExternalStore(panelPref.subscribe, panelPref.get, () => true);
+  // Patient details stay closed until the (i) button is pressed - the panel has
+  // its own request, so it only runs when someone actually wants the details.
+  const [panelOpen, setPanelOpen] = useState(false);
   const [mobilePanel, setMobilePanel] = useState(false);
   const wide = useWide();
 
@@ -75,7 +51,7 @@ function InboxLayout() {
     if (!state.openId && (current || params.get("phone"))) router.replace("/whatsapp", { scroll: false });
   }, [state.openId, params, router]);
 
-  const togglePanel = (open: boolean) => panelPref.set(open);
+  const togglePanel = (open: boolean) => setPanelOpen(open);
 
   const chatOpen = Boolean(state.openId);
   return (
@@ -99,7 +75,8 @@ function InboxLayout() {
         )}
       </div>
 
-      {wide && chatOpen && (state.open || state.openError) && panelOpen && (
+      {/* Mounted with the chat (not after it) so the panel loads alongside the messages. */}
+      {wide && chatOpen && panelOpen && (
         <div className="h-full min-h-0 w-[340px] shrink-0 border-l border-[#E3E9E5] dark:border-border">
           <PatientPanel onCollapse={() => togglePanel(false)} />
         </div>
