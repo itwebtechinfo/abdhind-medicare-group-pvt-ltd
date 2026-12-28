@@ -21,6 +21,7 @@ import {
   type ApiAppointment,
   type DoneType,
 } from "./appointment";
+import { NoteField } from "./VisitNotes";
 
 type NextBooked = { id: string; appointment_datetime: string; reference_code: string | null; sitting_no: number | null };
 
@@ -39,6 +40,7 @@ interface CompleteDialogProps {
 export function CompleteDialog({ mode, appointment, onOpenChange, onDone }: CompleteDialogProps) {
   const [submitting, setSubmitting] = useState<DoneType | null>(null);
   const [nextBooked, setNextBooked] = useState<NextBooked | null>(null);
+  const [workDone, setWorkDone] = useState("");
   const label = appointment ? sittingLabel(appointment) : null;
 
   const run = async (doneType: DoneType, nextSitting?: "cancel" | "keep") => {
@@ -54,7 +56,11 @@ export function CompleteDialog({ mode, appointment, onOpenChange, onDone }: Comp
       const res =
         mode === "treatment"
           ? await appointmentService.treatment(appointment.id, { action: "complete", next_sitting: nextSitting })
-          : await appointmentService.complete(appointment.id, { done_type: doneType, next_sitting: nextSitting });
+          : await appointmentService.complete(appointment.id, {
+              done_type: doneType,
+              next_sitting: nextSitting,
+              ...(workDone.trim() ? { work_done_note: workDone.trim() } : {}),
+            });
       toast.success(doneType === "sitting" ? "Sitting done" : mode === "treatment" ? "Treatment marked complete" : "Appointment marked done");
       onDone(res.data.appointment, doneType);
     } catch (err) {
@@ -73,7 +79,7 @@ export function CompleteDialog({ mode, appointment, onOpenChange, onDone }: Comp
 
   return (
     <Dialog open={Boolean(appointment)} onOpenChange={(open) => !submitting && onOpenChange(open)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md sm:has-[[data-quick-add=open]]:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {nextBooked ? "A later sitting is booked" : mode === "treatment" ? "Complete the treatment?" : "Mark done"}
@@ -110,6 +116,16 @@ export function CompleteDialog({ mode, appointment, onOpenChange, onDone }: Comp
           </>
         ) : (
           <div className="grid gap-2">
+            <div className="mb-2">
+              <NoteField
+                id="complete-work-done"
+                label="Work done today"
+                value={workDone}
+                onChange={setWorkDone}
+                disabled={Boolean(submitting)}
+                placeholder="e.g. RCT sitting 2 – canal cleaning and dressing"
+              />
+            </div>
             <Choice
               icon={Repeat}
               title="Sitting done – book next"

@@ -85,6 +85,8 @@ export const API_ENDPOINTS = {
     cancel: (id: string) => `/api/v1/appointments/${id}/cancel`,
     auditLog: (id: string) => `/api/v1/appointments/${id}/audit-log`,
     followUp: (id: string) => `/api/v1/appointments/${id}/follow-up`,
+    /** PATCH: staff-only visit notes (plan, work done, duration). */
+    notes: (id: string) => `/api/v1/appointments/${id}/notes`,
     /** POST {action}: treatment fix-ups (complete / reopen / unlink / join / set_planned). */
     treatment: (id: string) => `/api/v1/appointments/${id}/treatment`,
     /** POST: cancel many + WhatsApp each patient (background job). */

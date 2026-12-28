@@ -38,6 +38,7 @@ import {
   type DisplayStatus,
 } from "./appointment";
 import { APPT_UI, StatusBadge } from "./StatusBadge";
+import { NoteSummary } from "./VisitNotes";
 
 /** Shared by the header row in AppointmentsBoard so columns line up. */
 export const APPOINTMENT_ROW_GRID =
@@ -302,6 +303,7 @@ export function AppointmentRow({
             {a.reference_code && <> · {a.reference_code}</>}
           </p>
           <TreatmentChips a={a} />
+          <NoteSummary a={a} className="max-w-[260px]" />
         </div>
       </div>
 

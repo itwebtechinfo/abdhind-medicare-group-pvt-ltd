@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/src/components/ui/dialog";
 import { Badge } from "@/src/components/ui/badge";
+import { NoteSummary } from "@/src/features/appointments/VisitNotes";
 import { patientService } from "./patient";
 import type { AppointmentStatus, PatientAppointmentRecord } from "./patient";
 
@@ -81,7 +82,7 @@ export function PatientHistoryDialog({ open, onOpenChange, patientId }: PatientH
                 key={appt.id}
                 className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm"
               >
-                <div>
+                <div className="min-w-0">
                   <p className="font-medium">
                     Visit {appt.visitNumber}
                     {appt.followUpOfVisitNumber && (
@@ -100,6 +101,7 @@ export function PatientHistoryDialog({ open, onOpenChange, patientId }: PatientH
                       Reason: {appt.cancellation_reason || "No reason given"}
                     </p>
                   )}
+                  <NoteSummary a={appt} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {appt.no_show_flagged && <Badge variant="destructive">No-show</Badge>}

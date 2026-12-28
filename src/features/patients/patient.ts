@@ -59,6 +59,10 @@ export interface RawPatientAppointmentRecord {
   completed_at?: number | null;
   no_show_flagged?: boolean;
   booked_by_user_id?: string | null;
+  /** Staff-only visit notes (never in patient-facing responses). */
+  visit_note?: string | null;
+  work_done_note?: string | null;
+  duration_minutes?: number | null;
 }
 
 export interface PatientAppointmentRecord {
@@ -77,6 +81,9 @@ export interface PatientAppointmentRecord {
   completed_at: number | null;
   no_show_flagged: boolean;
   booked_by_user_id: string | null;
+  visit_note: string | null;
+  work_done_note: string | null;
+  duration_minutes: number | null;
 }
 
 /** Patients-page tabs — filtered server-side by GET /patients?tab=. */
@@ -288,6 +295,9 @@ function mapAppointmentRecord(raw: RawPatientAppointmentRecord): PatientAppointm
     completed_at: raw.completed_at ?? null,
     no_show_flagged: raw.no_show_flagged ?? false,
     booked_by_user_id: raw.booked_by_user_id ?? null,
+    visit_note: raw.visit_note ?? null,
+    work_done_note: raw.work_done_note ?? null,
+    duration_minutes: raw.duration_minutes ?? null,
   };
 }
 
