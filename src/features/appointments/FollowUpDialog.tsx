@@ -17,7 +17,14 @@ import { Input } from "@/src/components/ui/input";
 import { usePermission } from "@/src/hooks/usePermission";
 import { doctorService } from "@/src/features/doctors/doctor";
 import { publicBookingService } from "@/src/features/public-booking/public-booking";
-import { sittingLabel, type ApiAppointment } from "./appointment";
+import { DEFAULT_DURATION_MINUTES, sittingLabel, type ApiAppointment } from "./appointment";
+import { DurationPicker, NoteField } from "./VisitNotes";
+
+/** Staff-only extras for the new visit (information only). */
+export interface FollowUpNotes {
+  visit_note?: string;
+  duration_minutes?: number;
+}
 
 interface FollowUpDialogProps {
   open: boolean;
@@ -25,7 +32,7 @@ interface FollowUpDialogProps {
   sourceAppointment: ApiAppointment | null;
   isSubmitting: boolean;
   /** plannedSittings: only for a treatment's next sitting (undefined = unchanged, 0 = clear). */
-  onSubmit: (slotId: string, plannedSittings?: number) => void;
+  onSubmit: (slotId: string, plannedSittings?: number, notes?: FollowUpNotes) => void;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -49,6 +56,13 @@ export function FollowUpDialog({
   const plannedValue = planned.trim() === "" ? 0 : Math.max(0, Math.min(50, Math.round(Number(planned)) || 0));
   const plannedChanged = isSitting && plannedValue !== (initialPlanned ?? 0);
 
+  const [visitNote, setVisitNote] = useState("");
+  const [duration, setDuration] = useState<number>(DEFAULT_DURATION_MINUTES);
+  const notes: FollowUpNotes = {
+    ...(visitNote.trim() ? { visit_note: visitNote.trim() } : {}),
+    ...(duration ? { duration_minutes: duration } : {}),
+  };
+
   const doctorId = sourceAppointment?.doctor_id;
 
   // Patients don't have "doctors:view" (staff-only), so the authenticated
@@ -65,7 +79,7 @@ export function FollowUpDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm sm:has-[[data-quick-add=open]]:max-w-xl">
         <DialogHeader>
           <DialogTitle>{isSitting ? `Book next sitting (Sitting ${nextNo})` : "Book Next Appointment"}</DialogTitle>
           <DialogDescription>
@@ -143,6 +157,21 @@ export function FollowUpDialog({
           )}
         </div>
 
+        {/* Staff-only extras - patients never see these. */}
+        {!isPatient && (
+          <div className="space-y-4">
+            <DurationPicker id="followup-duration" value={duration} onChange={setDuration} disabled={isSubmitting} />
+            <NoteField
+              id="followup-note"
+              label="Notes for next visit"
+              value={visitNote}
+              onChange={setVisitNote}
+              disabled={isSubmitting}
+              placeholder="e.g. Canal filling and crown measurement"
+            />
+          </div>
+        )}
+
         <DialogFooter>
           <Button
             type="button"
@@ -152,7 +181,7 @@ export function FollowUpDialog({
           >
             {isSitting ? "Book later" : "Cancel"}
           </Button>
-          <Button disabled={!slotId || isSubmitting} onClick={() => onSubmit(slotId, plannedChanged ? plannedValue : undefined)}>
+          <Button disabled={!slotId || isSubmitting} onClick={() => onSubmit(slotId, plannedChanged ? plannedValue : undefined, isPatient ? undefined : notes)}>
             {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {isSitting ? "Confirm next sitting" : "Confirm Next Appointment"}
           </Button>

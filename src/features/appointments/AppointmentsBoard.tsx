@@ -30,6 +30,7 @@ import {
   type AppointmentTabCounts,
   type CreateAppointmentPayload,
   type TreatmentActionPayload,
+  type VisitNotesPayload,
   type DisplayStatus,
 } from "./appointment";
 import { AppointmentDrawer } from "./AppointmentDrawer";
@@ -357,6 +358,8 @@ export function AppointmentsBoard() {
       runAction(a, () => appointmentService.treatment(a.id, payload), TREATMENT_ACTION_TOAST[payload.action]),
     onReschedule: (a: ApiAppointment) => setRescheduleFor(a),
     onFollowUp: (a: ApiAppointment) => setFollowUpFor(a),
+    onSaveNotes: (a: ApiAppointment, payload: VisitNotesPayload) =>
+      runAction(a, () => appointmentService.updateNotes(a.id, payload), "Visit notes saved"),
   };
 
   const createAppointment = async (payload: CreateAppointmentPayload) => {
@@ -737,7 +740,7 @@ export function AppointmentsBoard() {
         onOpenChange={(open) => !open && setFollowUpFor(null)}
         sourceAppointment={followUpFor}
         isSubmitting={followUpFor ? busyIds.has(followUpFor.id) : false}
-        onSubmit={async (slotId, plannedSittings) => {
+        onSubmit={async (slotId, plannedSittings, notes) => {
           if (!followUpFor) return;
           const ok = await runAction(
             followUpFor,
@@ -745,6 +748,7 @@ export function AppointmentsBoard() {
               appointmentService.followUp(followUpFor.id, {
                 slot_id: slotId,
                 ...(plannedSittings !== undefined ? { planned_sittings: plannedSittings } : {}),
+                ...notes,
               }),
             followUpFor.done_type === "sitting" ? "Next sitting booked and confirmed" : "Next appointment booked and confirmed"
           );

@@ -4,7 +4,7 @@ import { formatNaiveDateTime12 } from "@/src/lib/time";
 import { useMemo, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronDown, Loader2, MessageSquareOff, Phone, Pill, X } from "lucide-react";
+import { ChevronDown, ClipboardList, Loader2, MessageSquareOff, Phone, Pill, X } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Badge } from "@/src/components/ui/badge";
 import { Skeleton } from "@/src/components/ui/skeleton";
@@ -16,7 +16,6 @@ import type { NormalizedApiError } from "@/src/types/api";
 import { doctorQuickService } from "@/src/features/dashboard/dashboard";
 import { DispenseDialog } from "@/src/features/pharmacy/DispenseDialog";
 import { LabOrdersSection } from "@/src/features/lab/LabOrdersSection";
-import { PatientHistoryDialog } from "@/src/features/patients/PatientHistoryDialog";
 import {
   appointmentService,
   canBookNext,
@@ -31,8 +30,11 @@ import {
   type AppointmentReminders,
   type AppointmentStatus,
   type TreatmentActionPayload,
+  type VisitNotesPayload,
 } from "./appointment";
+import { AppointmentOverviewDialog } from "./AppointmentOverviewDialog";
 import { TreatmentSection } from "./TreatmentSection";
+import { NoteSummary, VisitNotesSection } from "./VisitNotes";
 import { SourceIcon } from "./AppointmentRow";
 import { APPT_UI, STATUS_META, StatusBadge } from "./StatusBadge";
 
@@ -44,6 +46,7 @@ const AUDIT_EVENT_LABELS: Record<string, string> = {
   CHAIN_UNLINKED: "Made a normal appointment (not part of the treatment)",
   TREATMENT_COMPLETED: "Treatment marked complete",
   TREATMENT_REOPENED: "Treatment reopened",
+  NOTES_UPDATED: "Visit notes updated",
 };
 
 const AUDIT_STATUS_LABELS: Record<AppointmentStatus, string> = {
@@ -73,6 +76,8 @@ export interface AppointmentDrawerActions {
   onTreatmentAction: (a: ApiAppointment, payload: TreatmentActionPayload) => void;
   /** "Mark treatment complete" from the chain's last sitting. */
   onCompleteTreatment: (a: ApiAppointment) => void;
+  /** Staff-only visit notes (Edit). Resolves true when saved. */
+  onSaveNotes: (a: ApiAppointment, payload: VisitNotesPayload) => Promise<boolean>;
 }
 
 interface AppointmentDrawerProps extends AppointmentDrawerActions {
@@ -110,7 +115,7 @@ function DrawerBody({
   const canManage = can("appointments:manage");
   const canEdit = can("appointments:edit");
   const [moreOpen, setMoreOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const [dispenseOpen, setDispenseOpen] = useState(false);
 
   const status = getDisplayStatus(a);
@@ -142,6 +147,23 @@ function DrawerBody({
         status: getDisplayStatus(x),
       }));
   }, [patientAppointments, a.id, a.appointment_datetime]);
+  const previousVisit = history.find((h) => h.appointment.status === "COMPLETED")?.appointment ?? null;
+
+  /** Soonest live booking after this one. */
+  const nextVisit = useMemo(
+    () =>
+      (patientAppointments ?? [])
+        .filter((x) => {
+          const s = getDisplayStatus(x);
+          return (
+            x.appointment_datetime > a.appointment_datetime &&
+            splitAppointmentDateTime(x.appointment_datetime).date >= todayYmd &&
+            (s === "confirmed" || s === "needs_approval")
+          );
+        })
+        .sort((x, y) => x.appointment_datetime.localeCompare(y.appointment_datetime))[0] ?? null,
+    [patientAppointments, a.appointment_datetime, todayYmd]
+  );
 
   const { data: auditLog = [], isLoading: auditLoading } = useQuery({
     queryKey: ["appointments", a.id, "audit-log"],
@@ -259,6 +281,12 @@ function DrawerBody({
           {friendlyDateWithDay(date, todayYmd)} · {clock.time} {clock.period}
           {a.doctor?.full_name && <> with {a.doctor.full_name}</>}
         </p>
+        {a.patient_id && (
+          <Button size="sm" variant="outline" className="mt-3 gap-1.5 shadow-none" onClick={() => setOverviewOpen(true)}>
+            <ClipboardList className="h-4 w-4" />
+            Full details &amp; notes
+          </Button>
+        )}
       </div>
 
       {/* Body */}
@@ -271,6 +299,16 @@ function DrawerBody({
             </div>
           ))}
         </dl>
+
+        <VisitNotesSection
+          appointment={a}
+          previous={previousVisit}
+          next={nextVisit}
+          todayYmd={todayYmd}
+          canEdit={canManage}
+          busy={busy}
+          onSave={(payload) => actions.onSaveNotes(a, payload)}
+        />
 
         <TreatmentSection
           a={a}
@@ -287,7 +325,7 @@ function DrawerBody({
             {can("patients:view") && history.length > 0 && (
               <button
                 type="button"
-                onClick={() => setHistoryOpen(true)}
+                onClick={() => setOverviewOpen(true)}
                 className="text-xs font-medium text-[#1F7A4A] hover:underline dark:text-primary"
               >
                 View all
@@ -306,7 +344,7 @@ function DrawerBody({
               {history.slice(0, HISTORY_LIMIT).map(({ appointment: h, kind, status: hs }) => {
                 const hd = splitAppointmentDateTime(h.appointment_datetime).date;
                 return (
-                  <li key={h.id} className="relative flex items-baseline gap-3 pl-6 text-sm">
+                  <li key={h.id} className="relative flex flex-wrap items-baseline gap-x-3 pl-6 text-sm">
                     <span
                       className={cn(
                         "absolute left-0 top-1 h-3.5 w-3.5 rounded-full border-2 bg-card",
@@ -317,6 +355,7 @@ function DrawerBody({
                     <span className="text-muted-foreground">
                       · {kind}, {STATUS_META[hs].label.toLowerCase()}
                     </span>
+                    <NoteSummary a={h} className="basis-full" />
                   </li>
                 );
               })}
@@ -440,7 +479,15 @@ function DrawerBody({
         </div>
       )}
 
-      <PatientHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} patientId={a.patient_id} />
+      <AppointmentOverviewDialog
+        open={overviewOpen}
+        onOpenChange={setOverviewOpen}
+        appointment={a}
+        visits={patientAppointments}
+        loading={historyLoading}
+        next={nextVisit}
+        todayYmd={todayYmd}
+      />
       <DispenseDialog open={dispenseOpen} onOpenChange={setDispenseOpen} appointmentId={a.id} />
     </>
   );

@@ -84,6 +84,10 @@ export interface RawApiAppointment {
   chain?: TreatmentChain | null;
   can_book_next?: boolean;
   can_join_chain?: boolean;
+  /** Staff-only visit notes - never sent to the patient (see VisitNotes.tsx). */
+  visit_note?: string | null;
+  work_done_note?: string | null;
+  duration_minutes?: number | null;
 }
 
 /** "sitting" = more sittings to come; "final" = treatment / single visit complete. */
@@ -153,6 +157,12 @@ export interface ApiAppointment {
   chain?: TreatmentChain | null;
   can_book_next?: boolean;
   can_join_chain?: boolean;
+  /** Staff-only: the plan for this visit (set on Book next or Edit). */
+  visit_note: string | null;
+  /** Staff-only: what was done (set on Mark done or Edit). */
+  work_done_note: string | null;
+  /** Staff-only expected length in minutes - information only, no extra slots blocked. */
+  duration_minutes: number | null;
 }
 
 /** Appointments-page tabs — filtered server-side by GET /appointments?tab=. */
@@ -231,12 +241,38 @@ export interface FollowUpPayload {
   slot_id: string;
   /** Optional estimate for the whole treatment ("Sitting 3 of 5"), staff-only. */
   planned_sittings?: number | null;
+  /** Staff-only plan + expected length for the new visit. */
+  visit_note?: string;
+  duration_minutes?: number;
 }
 
 export interface CompletePayload {
   done_type: DoneType;
   /** Only when a later sitting is booked and the treatment is being completed. */
   next_sitting?: "cancel" | "keep";
+  /** Staff-only: what was done at this visit. */
+  work_done_note?: string;
+}
+
+/** Drawer Edit - only the keys sent change; "" / 0 clears one. */
+export interface VisitNotesPayload {
+  visit_note?: string;
+  work_done_note?: string;
+  duration_minutes?: number;
+}
+
+/** Duration picker limits: 0-3 h and 0-50 min in steps of 10 (default 0 h 10 min). */
+export const DURATION_HOURS = [0, 1, 2, 3] as const;
+export const DURATION_MINUTES = [0, 10, 20, 30, 40, 50] as const;
+export const DEFAULT_DURATION_MINUTES = 10;
+export const NOTE_MAX_LENGTH = 2000;
+
+/** 40 -> "40m", 60 -> "1h", 90 -> "1h 30m"; null for no duration. */
+export function formatDuration(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
 }
 
 export type TreatmentActionPayload =
@@ -400,6 +436,9 @@ export function mapAppointment(raw: RawApiAppointment): ApiAppointment {
     ...(raw.chain !== undefined ? { chain: raw.chain } : {}),
     ...(raw.can_book_next !== undefined ? { can_book_next: raw.can_book_next } : {}),
     ...(raw.can_join_chain !== undefined ? { can_join_chain: raw.can_join_chain } : {}),
+    visit_note: raw.visit_note ?? null,
+    work_done_note: raw.work_done_note ?? null,
+    duration_minutes: raw.duration_minutes ?? null,
   };
 }
 
@@ -492,6 +531,12 @@ export const appointmentService = {
     http.post<{ job: BulkCancelJob }>(API_ENDPOINTS.appointments.bulkCancel, payload),
 
   bulkCancelJob: (jobId: string) => http.get<{ job: BulkCancelJob }>(API_ENDPOINTS.appointments.bulkCancelJob(jobId)),
+
+  /** Staff-only visit notes (drawer Edit). No message goes to the patient. */
+  updateNotes: async (id: string, payload: VisitNotesPayload) => {
+    const res = await http.patch<{ appointment: RawApiAppointment }>(API_ENDPOINTS.appointments.notes(id), payload);
+    return { ...res, data: { appointment: mapAppointment(res.data.appointment) } };
+  },
 
   /** Staff-booked Next Appointment — created already confirmed (one step) and the patient is messaged. */
   followUp: async (id: string, payload: FollowUpPayload) => {
