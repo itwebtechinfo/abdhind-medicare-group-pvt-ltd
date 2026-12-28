@@ -117,7 +117,7 @@ function OpenChat({ onBack, onShowPanel, panelOpen }: { onBack: () => void; onSh
   return (
     <div className="flex h-full min-h-0 flex-col bg-card" data-testid="chat-panel">
       <ChatHeader h={h} busy={busy} act={act} onBack={onBack} onShowPanel={onShowPanel} panelOpen={panelOpen} canReply={canReply} />
-      <ModeBanner h={h} busy={busy} act={act} canReply={canReply} presence={open.presence} meId={me?.id} />
+      <ModeBanner h={h} busy={busy} act={act} canToggleBot={Boolean(me?.can_manage)} presence={open.presence} meId={me?.id} />
       {h.opted_out && (
         <div className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200" data-testid="optout-banner">
           <ShieldAlert className="h-4 w-4" />Patient sent STOP - opted out. No templates or broadcasts; replies only while they keep writing to us.
@@ -281,12 +281,13 @@ function ChatHeader({
 }
 
 function ModeBanner({
-  h, busy, act, canReply, presence, meId,
+  h, busy, act, canToggleBot, presence, meId,
 }: {
   h: InboxHeader;
   busy: string | null;
   act: (a: InboxAction, success?: string) => Promise<unknown>;
-  canReply: boolean;
+  /** Admins only (the API enforces it too): everyone else just sees the bot's state. */
+  canToggleBot: boolean;
   presence: { id: string; name: string }[];
   meId?: string;
 }) {
@@ -311,6 +312,7 @@ function ModeBanner({
         <p className="flex-1">
           <UserRound className="mr-1.5 inline h-4 w-4" />
           <strong>{mine ? "You are chatting." : `${h.assignee?.name} is chatting.`}</strong> Bot is paused for {firstName}.
+          {!canToggleBot && " Only an admin can resume it."}
         </p>
       ) : botWaiting ? (
         <p className="flex-1">
@@ -326,7 +328,7 @@ function ModeBanner({
           {presence.map((p) => p.name).join(", ")} {presence.length === 1 ? "is" : "are"} also viewing
         </span>
       )}
-      {canReply && (
+      {canToggleBot && (
         <Button
           size="sm"
           variant="outline"

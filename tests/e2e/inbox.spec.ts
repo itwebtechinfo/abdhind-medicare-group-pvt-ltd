@@ -162,8 +162,15 @@ test("media: image lightbox and PDF card", async ({ page }) => {
 });
 
 // ------------------------------------------------------- modes + replies
-test("Pause bot / Resume bot (manual only)", async ({ page }) => {
+test("reception sees the bot's state but can't pause it", async ({ page }) => {
   await loginAs(page, RECEPTION);
+  await openInbox(page, MERAJ);
+  await expect(page.getByTestId("mode-banner")).toContainText("Bot is replying");
+  await expect(page.getByRole("button", { name: /Pause bot|Resume bot/ })).toHaveCount(0);
+});
+
+test("Pause bot / Resume bot (admin only, manual only)", async ({ page }) => {
+  await loginAs(page, ADMIN);
   await openInbox(page, MERAJ);
   const banner = page.getByTestId("mode-banner");
   await expect(banner).toHaveAttribute("data-mode", "bot");
@@ -456,7 +463,7 @@ test("unknown number: Create patient (pre-filled) and Link to existing patient",
 
 // ------------------------------------------------------------- bot fixes
 test("Continue after appointment_approved -> confirmation + menu (not 'samajh nahi aaya')", async () => {
-  const token = await apiToken(api, RECEPTION);
+  const token = await apiToken(api, ADMIN);
   await inboxApi(api, token, "POST", `/inbox/conversations/${enc(cid(SHABINA))}/actions`, { type: "hand_back" });
   const before = (await mockSends(api, cid(SHABINA))).length;
   await tapButton(api, metaId(SHABINA), "Continue", "Shabina");

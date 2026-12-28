@@ -296,7 +296,7 @@ export function AppointmentDetailDialog({
               Dispense Medicines
             </Button>
           )}
-          {!isPatient && current.patient?.phone && (
+          {can("whatsapp_inbox:manage") && current.patient?.phone && (
             <Button
               size="sm"
               variant="ghost"

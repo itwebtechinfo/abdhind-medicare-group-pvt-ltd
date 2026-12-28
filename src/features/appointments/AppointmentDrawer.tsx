@@ -399,7 +399,7 @@ function DrawerBody({
                 )}
               </dl>
 
-              {canManage && a.patient?.phone && (
+              {can("whatsapp_inbox:manage") && a.patient?.phone && (
                 <Button
                   size="sm"
                   variant="outline"
