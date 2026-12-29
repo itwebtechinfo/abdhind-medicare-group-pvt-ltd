@@ -151,7 +151,10 @@ const QUADRANTS = [
   { id: "Q3", hint: "Lower Left" },
   { id: "Q4", hint: "Lower Right" },
 ];
-const ADULT_TEETH = ["1st Molar", "2nd Molar", "3rd Molar", "1st Premolar", "2nd Premolar", "Canine", "Incisor"];
+/** Front to back, the order of the clinic's tooth chart. */
+const ADULT_TEETH = [
+  "Central Incisor", "Lateral Incisor", "Canine", "1st Premolar", "2nd Premolar", "1st Molar", "2nd Molar", "3rd Molar",
+];
 /** Milk teeth go by letter in every quadrant - children have no premolars or 3rd molar. */
 const KIDS_TEETH = [
   { id: "A", hint: "Central Incisor" },
