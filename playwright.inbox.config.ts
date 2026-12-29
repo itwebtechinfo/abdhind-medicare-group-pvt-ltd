@@ -21,7 +21,7 @@ process.env.E2E_API_URL ??= "http://localhost:8020";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: /inbox\.spec\.ts/,
+  testMatch: /(inbox|broadcast)\.spec\.ts/,
   workers: 1,
   fullyParallel: false,
   timeout: 120_000,

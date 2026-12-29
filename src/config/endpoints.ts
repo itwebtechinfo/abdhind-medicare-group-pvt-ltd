@@ -210,6 +210,10 @@ export const API_ENDPOINTS = {
     broadcastPreview: "/api/v1/whatsapp/broadcast/preview",
     /** GET: broadcast job status (poll while status is "scheduled"/"pending"/"running"). */
     broadcastJob: (jobId: string) => `/api/v1/whatsapp/broadcast/${jobId}`,
+    /** POST, no body: stop a sending/scheduled/waiting broadcast; it stays paused until resumed. */
+    broadcastStop: (jobId: string) => `/api/v1/whatsapp/broadcast/${jobId}/stop`,
+    /** POST, no body: continue a paused broadcast from where it stopped. */
+    broadcastResume: (jobId: string) => `/api/v1/whatsapp/broadcast/${jobId}/resume`,
     /** POST: multipart/form-data, admin/system_admin only — submit a new template to Meta for approval.
      *  GET (same URL): list submitted template requests, newest first. */
     templateRequests: "/api/v1/whatsapp/templates/requests",
