@@ -90,6 +90,8 @@ const server = http.createServer(async (req, res) => {
     n += 1;
     return json(res, 200, { id: `mock-template-${n}`, status: "PENDING", category: body?.category ?? "UTILITY" });
   }
+  // The number's own health - a broadcast only sends while it is GREEN.
+  if (req.method === "GET" && url.searchParams.get("fields") === "quality_rating") return json(res, 200, { quality_rating: "GREEN" });
   if (req.method === "GET") {
     const id = url.pathname.split("/").pop();
     const item = media.get(id);

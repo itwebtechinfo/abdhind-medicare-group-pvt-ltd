@@ -216,7 +216,10 @@ export function bodyVariableCount(bodyText: string): number {
   return matches ? new Set(matches).size : 0;
 }
 
-export type BroadcastJobStatus = "scheduled" | "pending" | "running" | "completed";
+export type BroadcastJobStatus = "scheduled" | "pending" | "running" | "paused" | "completed";
+
+/** Why a job is paused. Only "daily_cap" continues by itself (the next day). */
+export type BroadcastPauseKind = "daily_cap" | "failure_rate" | "quality" | "meta_error" | "stopped";
 
 export interface BroadcastFailure {
   phone: string;
@@ -242,6 +245,17 @@ export interface RawApiBroadcastJob {
   sent_count: number;
   failed_count: number;
   failures: BroadcastFailure[];
+  /** The fields below are absent on jobs created before they existed. */
+  skipped_count?: number;
+  /** Part of skipped_count: already got this message in the last 30 days. */
+  repeat_skipped_count?: number;
+  /** Recipients handled so far (sent + failed + skipped). */
+  processed?: number;
+  daily_cap?: number;
+  pause_kind?: BroadcastPauseKind | null;
+  pause_reason?: string | null;
+  /** Set while a sending job is about to stop. */
+  stop_reason?: string | null;
   status: BroadcastJobStatus;
   created_by: { user_id: string; name: string };
   /** Epoch ms or null — set once send starts (never, for a still-scheduled job). */
@@ -267,6 +281,13 @@ export interface ApiBroadcastJob {
   sent_count: number;
   failed_count: number;
   failures: BroadcastFailure[];
+  skipped_count: number;
+  repeat_skipped_count: number;
+  processed: number;
+  daily_cap: number | null;
+  pause_kind: BroadcastPauseKind | null;
+  pause_reason: string | null;
+  stop_reason: string | null;
   status: BroadcastJobStatus;
   created_by: { user_id: string; name: string };
   started_at: number | null;
@@ -540,6 +561,13 @@ function mapBroadcastJob(raw: RawApiBroadcastJob): ApiBroadcastJob {
     sent_count: raw.sent_count,
     failed_count: raw.failed_count,
     failures: raw.failures,
+    skipped_count: raw.skipped_count ?? 0,
+    repeat_skipped_count: raw.repeat_skipped_count ?? 0,
+    processed: raw.processed ?? raw.sent_count + raw.failed_count,
+    daily_cap: raw.daily_cap ?? null,
+    pause_kind: raw.pause_kind ?? null,
+    pause_reason: raw.pause_reason ?? null,
+    stop_reason: raw.stop_reason ?? null,
     status: raw.status,
     created_by: raw.created_by,
     started_at: raw.started_at,
@@ -593,6 +621,11 @@ export const whatsappService = {
 
   createBroadcast: (payload: CreateBroadcastPayload) =>
     http.post<{ job_id: string; total: number }>(API_ENDPOINTS.whatsapp.broadcast, payload),
+
+  stopBroadcast: (jobId: string) => http.post<{ job_id: string }>(API_ENDPOINTS.whatsapp.broadcastStop(jobId)),
+
+  resumeBroadcast: (jobId: string) =>
+    http.post<{ job_id: string; processed: number; total: number }>(API_ENDPOINTS.whatsapp.broadcastResume(jobId)),
 
   /** Dry run — same targeting fields as createBroadcast, no job created. */
   previewBroadcastRecipients: (
