@@ -151,7 +151,15 @@ const QUADRANTS = [
   { id: "Q3", hint: "Lower Left" },
   { id: "Q4", hint: "Lower Right" },
 ];
-const TEETH = ["1st Molar", "2nd Molar", "3rd Molar", "Premolar", "Canine", "Incisor"];
+const ADULT_TEETH = ["1st Molar", "2nd Molar", "3rd Molar", "1st Premolar", "2nd Premolar", "Canine", "Incisor"];
+/** Milk teeth go by letter in every quadrant - children have no premolars or 3rd molar. */
+const KIDS_TEETH = [
+  { id: "A", hint: "Central Incisor" },
+  { id: "B", hint: "Lateral Incisor" },
+  { id: "C", hint: "Canine" },
+  { id: "D", hint: "1st Molar" },
+  { id: "E", hint: "2nd Molar" },
+];
 
 /** Categories with only the chips matching the search (all of them when the name matches). */
 function searchCategories(query: string): Category[] {
@@ -271,12 +279,33 @@ export function NoteQuickAdd({ id, label, value, onChange, maxLength, disabled }
                 </Pill>
               ))}
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {TEETH.map((t) => (
-                <Pill key={t} selected={tooth.trim() === t} disabled={disabled} onClick={() => setTooth(tooth.trim() === t ? "" : t)} className="rounded-full">
-                  {t}
-                </Pill>
-              ))}
+            <div role="group" aria-label="Adult teeth" className="space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">Adult</p>
+              <div className="flex flex-wrap gap-1.5">
+                {ADULT_TEETH.map((t) => (
+                  <Pill key={t} selected={tooth.trim() === t} disabled={disabled} onClick={() => setTooth(tooth.trim() === t ? "" : t)} className="rounded-full">
+                    {t}
+                  </Pill>
+                ))}
+              </div>
+            </div>
+            <div role="group" aria-label="Kids teeth" className="space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">Kids (milk teeth)</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {KIDS_TEETH.map((t) => (
+                  <Pill
+                    key={t.id}
+                    selected={tooth.trim() === t.id}
+                    disabled={disabled}
+                    title={t.hint}
+                    onClick={() => setTooth(tooth.trim() === t.id ? "" : t.id)}
+                    className="flex-col justify-center gap-0 rounded-lg px-1"
+                  >
+                    {t.id}
+                    <span className="text-[10px] font-normal leading-tight opacity-80">{t.hint}</span>
+                  </Pill>
+                ))}
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <Input aria-label="Tooth number or name" placeholder="Tooth no." maxLength={40} value={tooth} disabled={disabled}
